@@ -79,6 +79,11 @@ label.f{display:block;font-weight:600;font-size:14px;margin:6px 0 4px}
 .sw{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);cursor:pointer}
 .sw[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--bg) inset}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.sheet{position:fixed;inset:0;z-index:50;background:rgba(20,8,24,.75);display:grid;place-items:center;padding:max(16px,env(safe-area-inset-top,0px)) 16px max(16px,env(safe-area-inset-bottom,0px))}
+.sheetbox{background:var(--panel);color:var(--ink);border-radius:18px;padding:16px;max-width:420px;width:100%;max-height:100%;display:flex;flex-direction:column;gap:10px}
+.sheettxt{margin:0;font-size:15px}
+.sheetbox img{display:block;max-height:60vh;width:auto;max-width:100%;margin:0 auto;border-radius:6px;-webkit-touch-callout:default;user-select:auto}
+.sheetbox a.btn{text-decoration:none}
 .msg{font-size:14px;color:var(--soft);min-height:1.5em;margin:8px 0 0}
 @media(max-width:760px){.stage.strip{max-width:220px}.controls{grid-template-columns:1fr}.controls>*{justify-self:center}.side{justify-content:center}}
 @media(prefers-reduced-motion:reduce){.flash{transition:none}}
@@ -143,6 +148,13 @@ label.f{display:block;font-weight:600;font-size:14px;margin:6px 0 4px}
     </div>
     <p class="msg" id="msg" aria-live="polite"></p>
   </section>
+  <div class="sheet" id="sheet" hidden role="dialog" aria-label="Save your photo">
+    <div class="sheetbox">
+      <p class="sheettxt">Press and hold the photo, then choose <b>Save to Photos</b> or <b>Download image</b>.</p>
+      <img id="sheetImg" alt="Your finished photo">
+      <div class="actions"><a class="btn mint" id="sheetDl" download="pocket-booth.png">Download</a><button class="btn plain" id="sheetClose">Close</button></div>
+    </div>
+  </div>
 </main>
 
 <script>
@@ -355,13 +367,27 @@ function finalCanvas(){
 }
 let dl=null;
 (async()=>{try{dl=await window.claude?.use?.('downloads');}catch(e){dl=null;}})();
-$('save').onclick=async()=>{
+function toBytes(url){const b=atob(url.split(',')[1]),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+const touch=matchMedia('(pointer:coarse)').matches||/iPhone|iPad|Android/i.test(navigator.userAgent);
+function showSheet(url){$('sheetImg').src=url;$('sheetDl').href=url;$('sheet').hidden=false;}
+$('sheetClose').onclick=()=>{$('sheet').hidden=true;};
+$('sheet').onclick=e=>{if(e.target.id==='sheet')$('sheet').hidden=true;};
+$('save').onclick=()=>{
   if(!shots.length){say('Take or add a photo first.');return;}
-  const c=finalCanvas(),name=`pocket-booth-${Date.now()}.png`;
-  const blob=await new Promise(r=>c.toBlob(r,'image/png'));
-  if(dl){try{await dl.save({filename:name,data:blob});say('Saved. Enjoy your strip!');return;}catch(e){if(e&&e.code==='declined'){say('Download cancelled.');return;}}}
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
-  say('Your photo is downloading. On a phone, you can also press and hold the strip to save it.');
+  let url;
+  try{url=finalCanvas().toDataURL('image/png');}catch(e){say('Sorry, this browser could not make the image. Try removing stickers and saving again.');return;}
+  const name=`pocket-booth-${Date.now()}.png`,bytes=toBytes(url);
+  if(dl){dl.save({filename:name,data:new Blob([bytes],{type:'image/png'})}).then(()=>say('Saved. Enjoy your strip!')).catch(e=>{if(e&&e.code==='declined')say('Download cancelled.');else showSheet(url);});return;}
+  if(touch){
+    let file=null;try{file=new File([bytes],name,{type:'image/png'});}catch(e){}
+    if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:'Pocket Booth'}).then(()=>say('Done! Check your photos.')).catch(e=>{if(!e||e.name!=='AbortError')showSheet(url);});
+      say('Pick "Save Image" or your photos app to keep it.');return;
+    }
+    showSheet(url);say('');return;
+  }
+  const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  say('Your photo is downloading.');
 };
 $('clear').onclick=()=>{shots=[];stickers=[];sel=null;renderStrip();drawStickers();say('Fresh strip, ready to go.');};
 
